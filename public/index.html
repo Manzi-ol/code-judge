@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Judge</title>
+<style>
+  :root { --bg:#0b0e14; --panel:#121722; --line:#232c3b; --ink:#e6edf7; --muted:#8b9ab1; --accent:#6ee7b7; --bad:#fb7185; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding:16px 24px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:baseline; }
+  header h1 { margin:0; font-size:1.1rem; }
+  header span { color:var(--muted); font-size:.8rem; }
+  main { display:grid; grid-template-columns: 300px 1fr; min-height: calc(100vh - 58px); }
+  aside { border-right:1px solid var(--line); padding:18px; }
+  aside h2 { font-size:.75rem; text-transform:uppercase; letter-spacing:.09em; color:var(--muted); margin:0 0 12px; }
+  .problem { width:100%; text-align:left; background:var(--panel); border:1px solid var(--line); color:var(--ink); border-radius:9px; padding:11px 12px; margin-bottom:8px; cursor:pointer; font:inherit; }
+  .problem.active { border-color:var(--accent); }
+  .problem small { display:block; color:var(--muted); margin-top:3px; text-transform:capitalize; }
+  section { padding:20px 24px; }
+  h2.title { margin:0 0 8px; font-size:1.25rem; }
+  pre.statement { background:var(--panel); border:1px solid var(--line); padding:14px; border-radius:10px; white-space:pre-wrap; color:#c9d4e4; font-size:.88rem; line-height:1.5; }
+  textarea { width:100%; height:260px; background:#0d1119; color:#d7e2f0; border:1px solid var(--line); border-radius:10px; padding:14px; font-family: ui-monospace, Consolas, monospace; font-size:.9rem; line-height:1.5; resize:vertical; }
+  .row { display:flex; gap:10px; align-items:center; margin-top:12px; }
+  button { font:inherit; font-weight:600; background:var(--accent); color:#052e21; border:0; padding:10px 18px; border-radius:9px; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--muted); border:1px solid var(--line); }
+  .verdict { margin-top:16px; border:1px solid var(--line); border-radius:12px; background:var(--panel); padding:16px; display:none; }
+  .verdict.show { display:block; }
+  .verdict h3 { margin:0 0 6px; font-size:1rem; }
+  .verdict.accepted h3 { color:var(--accent); } .verdict.failed h3 { color:var(--bad); }
+  .verdict p { color:var(--muted); margin:4px 0; font-size:.86rem; }
+  .verdict pre { background:#0b0f16; padding:10px; border-radius:8px; overflow:auto; font-size:.82rem; }
+  .muted { color:var(--muted); font-size:.8rem; }
+  @media (max-width:760px) { main { grid-template-columns:1fr; } aside { border-right:0; border-bottom:1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header><h1>Code Judge</h1><span>child process - 2s limit - 64 MB</span></header>
+<main>
+  <aside>
+    <h2>Problems</h2>
+    <div id="problems"></div>
+    <p class="muted">Code runs in a separate Node process. Standard input is provided for you.</p>
+  </aside>
+  <section>
+    <h2 class="title" id="title">Loading...</h2>
+    <pre class="statement" id="statement"></pre>
+    <textarea id="code" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="run">Run submission</button>
+      <button id="reset" class="ghost">Reset starter</button>
+      <span class="muted" id="state"></span>
+    </div>
+    <div class="verdict" id="verdict">
+      <h3 id="verdict-title"></h3>
+      <p id="verdict-detail"></p>
+      <pre id="verdict-output"></pre>
+    </div>
+  </section>
+</main>
+<script>
+  let current = null;
+  const $ = (id) => document.getElementById(id);
+
+  async function loadProblems() {
+    const res = await fetch("/api/problems");
+    const data = await res.json();
+    $("problems").innerHTML = "";
+    for (const p of data.problems) {
+      const button = document.createElement("button");
+      button.className = "problem";
+      button.innerHTML = "<span></span><small></small>";
+      button.querySelector("span").textContent = p.title;
+      button.querySelector("small").textContent = p.difficulty;
+      button.addEventListener("click", () => select(p.id));
+      button.dataset.id = p.id;
+      $("problems").appendChild(button);
+    }
+    await select(data.problems[0].id);
+  }
+
+  async function select(id) {
+    const res = await fetch("/api/problems/" + id);
+    current = await res.json();
+    $("title").textContent = current.title;
+    $("statement").textContent = current.statement;
+    $("code").value = current.starter;
+    document.querySelectorAll(".problem").forEach((el) => el.classList.toggle("active", el.dataset.id === id));
+    $("verdict").className = "verdict";
+    $("state").textContent = "";
+  }
+
+  $("reset").addEventListener("click", () => { if (current) $("code").value = current.starter; });
+
+  $("run").addEventListener("click", async () => {
+    if (!current) return;
+    $("run").disabled = true;
+    $("state").textContent = "Queued...";
+    $("verdict").className = "verdict";
+    try {
+      const res = await fetch("/api/submissions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ problemId: current.id, code: $("code").value })
+      });
+      const created = await res.json();
+      if (!res.ok) throw new Error(created.error);
+      let submission;
+      for (let i = 0; i < 40; i += 1) {
+        await new Promise((r) => setTimeout(r, 250));
+        submission = await (await fetch("/api/submissions/" + created.id)).json();
+        if (submission.status === "done") break;
+        $("state").textContent = submission.status + "...";
+      }
+      show(submission);
+    } catch (error) {
+      $("state").textContent = error.message;
+    } finally {
+      $("run").disabled = false;
+    }
+  });
+
+  function show(submission) {
+    if (!submission || submission.status !== "done") {
+      $("state").textContent = "Still running. Reload to check again.";
+      return;
+    }
+    $("state").textContent = submission.durationMs + " ms";
+    $("verdict").className = "verdict show " + (submission.verdict === "accepted" ? "accepted" : "failed");
+    $("verdict-title").textContent = submission.verdict.replace("_", " ");
+    $("verdict-detail").textContent = submission.detail || "";
+    $("verdict-output").textContent = submission.verdict === "accepted"
+      ? "Output:\n" + submission.output
+      : "Expected:\n" + (submission.expected || "") + "\n\nActual:\n" + (submission.output || "");
+  }
+
+  loadProblems().catch((error) => { $("title").textContent = error.message; });
+</script>
+</body>
+</html>
